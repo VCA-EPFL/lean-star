@@ -43,17 +43,20 @@ deriving Inhabited
 -- meth_readA.
 --
 -- Precondition (RDY_putA): readResultA must be `none` — we can't issue a new
--- read request while an unconsumed one is pending. (For writes this is trivially
--- satisfiable since writes don't populate the latch, but RDY is the same for
--- both modes to match BSV's single-method interface.)
+-- request while an unconsumed response is pending (writes also populate the
+-- latch: responseOnWrite).
 def meth_putA [Inhabited α] (s : state α) (write : t_bool) (address : BitVec n)
     (datain : α) : t_actionvalue_ unit_ (state α) :=
   let idx := address.toNat
   match write with
   | BTrue _ =>
-    -- Write: update memory, leave readResultA unchanged.
+    -- Write: update memory AND latch the written value (responseOnWrite —
+    -- the BSV wrapper responds on writes so a store's writeback can consume
+    -- a D-response like a load's; without this the closed processor system
+    -- deadlocks on its first store).
     { avValue_ := Unit_,
-      avAction_ := { s with memory := s.memory.setIfInBounds idx datain } }
+      avAction_ := { s with memory := s.memory.setIfInBounds idx datain,
+                            readResultA := some datain } }
   | BFalse _ =>
     -- Read: latch memory[idx] into readResultA; memory unchanged.
     { avValue_ := Unit_,
@@ -71,8 +74,10 @@ def meth_putB [Inhabited α] (s : state α) (write : t_bool) (address : BitVec n
   let idx := address.toNat
   match write with
   | BTrue _ =>
+    -- responseOnWrite: latch the written value (see putA)
     { avValue_ := Unit_,
-      avAction_ := { s with memory := s.memory.setIfInBounds idx datain } }
+      avAction_ := { s with memory := s.memory.setIfInBounds idx datain,
+                            readResultB := some datain } }
   | BFalse _ =>
     { avValue_ := Unit_,
       avAction_ := { s with readResultB := some (s.memory.getD idx default) } }
