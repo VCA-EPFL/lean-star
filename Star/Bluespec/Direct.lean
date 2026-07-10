@@ -43,6 +43,21 @@ theorem has_nf_of_sn {α : Rule A} {a : A} (h : strongly_normalising' α a) :
         obtain ⟨c, hbc, hcnf⟩ := ih b hb
         exact ⟨c, trans_refl.step hb hbc, hcnf⟩
 
+/-- Strong normalisation from a decreasing natural measure. -/
+theorem sn_of_measure {α : Rule A} (μ : A → Nat)
+    (hdec : ∀ a b, α a b → μ b < μ a) : ∀ a, strongly_normalising' α a := by
+  have h : ∀ n a, μ a < n → strongly_normalising' α a := by
+    intro n
+    induction n with
+    | zero => intro a ha; omega
+    | succ n ih =>
+        intro a ha
+        constructor
+        intro b hb
+        exact ih b (by have := hdec a b hb; omega)
+  intro a
+  exact h (μ a + 1) a (by omega)
+
 /-- `flush` preserved by single rule steps is preserved along rule paths. -/
 theorem flush_trans_refl
     (hrule : ∀ i i' s, flush i s → rule i i' → flush i' s)
