@@ -33,4 +33,10 @@ def meth_RDY_put [Inhabited α] (_ : state α) : t_bool :=
 def meth_RDY_read [Inhabited α] (_ : state α) : t_bool :=
   BTrue Unit_
 
+-- Reset: the memory has its full size; its contents and the read latch are
+-- unconstrained (the hardware does not reset them).  (Every module the bsc Lean backend translates has an
+-- `is_reset`; a parent's reset predicate refers to this one.)
+def is_reset [Inhabited α] (s : state α) : Prop :=
+  s.memory.size = 8
+
 end M_mkSimpleBRAM

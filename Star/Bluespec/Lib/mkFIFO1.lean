@@ -41,6 +41,12 @@ def meth_clear [Inhabited α] (_ : state α) : t_actionvalue_ unit_ (state α) :
 def meth_first [Inhabited α] (s : state α) : α :=
   s.element
 
+-- Reset: the FIFO is empty.  (Every module the backend translates has an
+-- `is_reset`; a parent's reset predicate refers to this one.)
+
+def is_reset [Inhabited α] (s : state α) : Prop :=
+  s.hasElement = false
+
 -- Ready signals
 
 def meth_RDY_enq [Inhabited α] (s : state α) : t_bool :=
@@ -54,5 +60,46 @@ def meth_RDY_first [Inhabited α] (s : state α) : t_bool :=
 
 def meth_RDY_clear [Inhabited α] (_ : state α) : t_bool :=
   BTrue Unit_
+
+-- ---------------------------------------------------------------------------
+-- Depth-independent view.  `count`/`cap` and the lemmas below have the SAME
+-- names and statements in mkFIFO.lean and mkFIFO1.lean, so a proof written
+-- against them does not depend on how many slots the FIFO has (and need not
+-- enumerate the slots).
+-- ---------------------------------------------------------------------------
+
+/-- Capacity. -/
+def cap : Nat := 1
+
+/-- Number of elements held. -/
+def count [Inhabited α] (s : state α) : Nat := if s.hasElement then 1 else 0
+
+theorem RDY_enq_iff [Inhabited α] (s : state α) :
+    meth_RDY_enq s = BTrue Unit_ ↔ count s < cap := by
+  unfold meth_RDY_enq count cap; cases s.hasElement <;> simp
+
+theorem RDY_deq_iff [Inhabited α] (s : state α) :
+    meth_RDY_deq s = BTrue Unit_ ↔ 0 < count s := by
+  unfold meth_RDY_deq count; cases s.hasElement <;> simp
+
+theorem RDY_first_iff [Inhabited α] (s : state α) :
+    meth_RDY_first s = BTrue Unit_ ↔ 0 < count s := by
+  unfold meth_RDY_first count; cases s.hasElement <;> simp
+
+theorem count_enq [Inhabited α] (s : state α) (x : α) (h : count s < cap) :
+    count (meth_enq s x).avAction_ = count s + 1 := by
+  unfold count cap at h; unfold count meth_enq
+  cases hs : s.hasElement <;> simp_all
+
+theorem count_deq [Inhabited α] (s : state α) (h : 0 < count s) :
+    count (meth_deq s).avAction_ = count s - 1 := by
+  unfold count at h; unfold count meth_deq
+  cases hs : s.hasElement <;> simp_all
+
+theorem count_clear [Inhabited α] (s : state α) :
+    count (meth_clear s).avAction_ = 0 := by
+  simp [meth_clear, count]; rfl
+
+theorem count_default [Inhabited α] : count (default : state α) = 0 := rfl
 
 end M_mkFIFO1

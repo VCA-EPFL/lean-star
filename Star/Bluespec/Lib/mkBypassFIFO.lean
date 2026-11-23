@@ -43,4 +43,9 @@ def meth_RDY_first [Inhabited α] (s : state α) : t_bool :=
 def meth_RDY_clear [Inhabited α] (_ : state α) : t_bool :=
   BTrue Unit_
 
+-- Reset: the FIFO is empty.  (Every module the bsc Lean backend translates has an
+-- `is_reset`; a parent's reset predicate refers to this one.)
+def is_reset [Inhabited α] (s : state α) : Prop :=
+  s.hasElement = false
+
 end M_mkBypassFIFO
