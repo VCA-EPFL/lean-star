@@ -106,4 +106,17 @@ theorem count_clear [Inhabited α] (s : state α) :
 
 theorem count_default [Inhabited α] : count (default : state α) = 0 := rfl
 
+/-- The capacity is positive: an empty FIFO can always be enqueued. -/
+theorem cap_pos : 0 < cap := by decide
+
+/-- `enq` adds at most one element, whether or not it was ready. -/
+theorem count_enq_le [Inhabited α] (s : state α) (x : α) :
+    count (meth_enq s x).avAction_ ≤ count s + 1 := by
+  simp [meth_enq, count]
+
+/-- `deq` never adds an element, whether or not it was ready. -/
+theorem count_deq_le [Inhabited α] (s : state α) :
+    count (meth_deq s).avAction_ ≤ count s := by
+  simp [meth_deq, count]
+
 end M_mkFIFO
