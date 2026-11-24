@@ -119,4 +119,8 @@ theorem count_deq_le [Inhabited α] (s : state α) :
     count (meth_deq s).avAction_ ≤ count s := by
   simp [meth_deq, count]
 
+/-- A FIFO in its reset state holds nothing. -/
+theorem count_of_is_reset [Inhabited α] {s : state α} (h : is_reset s) : count s = 0 := by
+  unfold is_reset at h; simp [count, h]
+
 end M_mkFIFO
