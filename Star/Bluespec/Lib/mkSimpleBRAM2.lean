@@ -3,6 +3,15 @@
 -- This is a hand-written opaque spec; the compiler treats mkSimpleBRAM2
 -- as a black box and references this module.
 --
+-- WHICH WRAPPER: `mkSimpleBRAM2` is a user module, not a Bluespec library
+-- one, and designs configure it differently.  This model follows the wrapper
+-- that ANSWERS WRITES (`responseOnWrite: True`, the processor's Memory.bsv
+-- in bsc-lean): a write latches the written value as its response.  A design
+-- whose wrapper does not answer writes (the Bluealloc allocator) needs its
+-- own model next to its generated files — a local `mkSimpleBRAM2.lean` takes
+-- precedence over this one (see bsc-lean/LeanProofs/mkSimpleBRAM2.lean and
+-- Star/Evaluation/Allocator/Lib/mkSimpleBRAM2.lean).
+--
 -- ═══ Semantics ═══
 -- Memory is a fixed-size 65536-slot array so that every `BitVec 16` address is
 -- in bounds (matches BSV's typical 16-bit-addressed BRAM instantiation).
@@ -10,17 +19,18 @@
 -- initialized state and bounds are guaranteed structurally.
 --
 -- readResultA/B are `Option α` latches:
---   - `none` = no pending read result
---   - `some v` = previous port access latched value `v`
+--   - `none` = no pending response
+--   - `some v` = previous port access latched value `v` (the word read, or
+--     the word written)
 --
 -- Port-access protocol:
 --   - `meth_putA` requires `readResultA = none` (RDY_putA) — the latch must
---     be empty so the new read value has somewhere to land.
+--     be empty so the new response has somewhere to land.
 --   - `meth_readA` requires `readResultA = some _` (RDY_readA) — there must
 --     be something to read; it returns the latched value and clears the latch.
 --   - Symmetric for B.
 --
--- This enforces the BSV BRAM "one outstanding read per port" discipline.
+-- This enforces the BSV BRAM "one outstanding request per port" discipline.
 
 import Star.Bluespec.Lib.BluespecPrelude
 open BluespecPrelude
@@ -37,10 +47,9 @@ structure state (α : Type) [Inhabited α] where
 deriving Inhabited
 
 -- putA: single-cycle port-A operation. With `write = BTrue`, performs a write
--- (memory[addr] := datain) and does NOT latch a read result — port A is doing
--- a write this cycle, no read in flight. With `write = BFalse`, issues a read
--- and latches memory[addr] into readResultA for consumption next cycle via
--- meth_readA.
+-- (memory[addr] := datain) and latches the written value as the response.
+-- With `write = BFalse`, issues a read and latches memory[addr].  Either way
+-- the response is consumed via meth_readA.
 --
 -- Precondition (RDY_putA): readResultA must be `none` — we can't issue a new
 -- request while an unconsumed response is pending (writes also populate the
