@@ -18,7 +18,7 @@ relativized obligations are generally false, so this direct form is the
 sound choice.)
 -/
 
-import Star.Commute.ARS
+import Star.Theory.ARS2
 import Star.Bluespec.Basic
 
 namespace ReachingStar

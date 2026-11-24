@@ -19,7 +19,7 @@ transported back to `rule`-paths anchored at closure states.  Only
 happen at `φ_ind` peaks).
 -/
 
-import Star.Commute.ARS
+import Star.Theory.ARS2
 import Star.Bluespec.Basic
 
 namespace ReachingStar
