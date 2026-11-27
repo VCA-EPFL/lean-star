@@ -7,6 +7,7 @@ import Star.Bluespec.Lib.BluespecPrelude
 import Star.Bluespec.Lib.BluespecVerification
 import NFI
 import Multiplier
+import Batteries.Tactic.OpenPrivate
 
 open BluespecPrelude
 open BluespecVerification
@@ -327,7 +328,9 @@ def meth_getV_with (c : Nat) (s : ReachingStar.MultiplierImpl.State) :
   , avAction_ := s }
 
 
--- hardcoded implementation with a returned hardcoded constant value of c 
+-- hardcoded implementation with a returned hardcoded constant value of c
+-- It only differs from `ImplModule` in the value returned by `getV`: the initial state is the same
+-- (`MultiplierImpl.def_state`, which is busy), so the two modules can only be told apart by `getV`.
 
 def ImplWith (c : Nat) :
     Bluespec.Module ReachingStar.Bluespec.Multiplier.Rule ReachingStar.Bluespec.Multiplier.Method where
@@ -342,19 +345,77 @@ def ImplWith (c : Nat) :
   rules
     | .mulStep => ofRule ReachingStar.MultiplierImpl.rule_mulStep
     | .mulStepFast => ofRule ReachingStar.MultiplierImpl.rule_mulStepFast
-  init := fun s => s = { a := 0, b := 0, prod := 0, carry := 0, step := 0, busy := false }
+  init := fun s => s = ReachingStar.MultiplierImpl.def_state
 
-/-- `ImplModule` is not equivalent to `ImplWith d`, proof by counterexample --/
+
+
+-- proof by contradiction  implModule will not be equivalent with imlwith d because when get v return the actual product then impl with d will return d
+open private mulInv mulInv_initial mulInv_done mulInv_reaches_done from Multiplier
+
+/-- `ImplModule` is not equivalent to `ImplWith d`.
+Proof: Only the simulation `ImplModule → ImplWith d` is used. Its relation `φ` follows every run of
+`ImplModule`, and at every related state where `getV` is ready, `ImplWith d` must return the same
+value as `ImplModule`, so `prod = d`. Running `0 * 0` gives `d = 0` and running `1 * 1` gives
+`d = 1`. -/
+theorem reach_related {S T : Type}
+    (stepA : S → S → Prop) (stepB : T → T → Prop) (φ : S → T → Prop)
+    (hint : ∀ i i' s, stepA i i' → φ i s →
+      ∃ s', Relation.ReflTransGen stepB s s' ∧ φ i' s')
+    {i i' s : _} (h : Relation.ReflTransGen stepA i i') (hφ : φ i s) :
+    ∃ s', φ i' s' := by
+  induction h with
+  | refl => exact ⟨s, hφ⟩
+  | tail _ hr ih =>
+      obtain ⟨s₁, h₁⟩ := ih
+      obtain ⟨s₂, -, h₂⟩ := hint _ _ s₁ hr h₁
+      exact ⟨s₂, h₂⟩
+
 theorem implModule_not_equivalence_implWith (d : Nat) :
     ¬ equivalence ImplModule (ImplWith d) := by
+  -- R := φ with (I_A, I_B) ∈ R (hinit); the Fact holds at all (a,b) ∈ φ (hint, hext)
+  rintro ⟨⟨φ, hinit, hint, hext⟩, -⟩
 
-  -- hypothesis renanming 
-  rintro ⟨_, φ, hinit, _, hext⟩
-  obtain ⟨s, hs, hφ⟩ := hinit _ rfl
+  -- (a,b) = (i',s') ∈ R : reached from (I_A, I_B) by the run, using the lemma
+  have hrules : ∀ {i i' s}, Relation.ReflTransGen ImplModule.getARule i i' → φ i s →
+      ∃ s', φ i' s' :=
+    fun h hφ => reach_related _ _ φ hint h hφ
 
-  obtain ⟨_, _, ⟨_, _, _, _, _, hrdy⟩, _⟩ :=
-    hext _ ⟨.put, Footprint.arg2 (0 : BitVec MultiplierImpl.width) 0 Unit_⟩ _ _ ⟨0, 0, Unit_, rfl, rfl, rfl⟩ hφ
+  -- l = ((i', getV, i'), (), i'.prod): a' = i' is the only l-successor of i',
+  -- so Fact ⟺ ∃ b', (s' ⇒l b') ∧ (i', b') ∈ R, and `hext` provides this b'.
+  -- In B = ImplWith d every getV returns d, so ret = i'.prod = d is forced.
+  have hforced : ∀ {i' s'}, φ i' s' → MultiplierImpl.meth_RDY_getV i' = BTrue Unit_ →
+      i'.prod = d := by
+    intro i' s' hφ' hrdy
+    obtain ⟨_, _, ⟨v, hv, he, -⟩, -⟩ :=
+      hext i' ⟨.getV, Footprint.arg0 i'.prod⟩ i' s' ⟨i'.prod, rfl, rfl, hrdy⟩ hφ'
+    simp only [meth_getV_with, t_actionvalue_.mk.injEq] at hv
+    simp only [Footprint.arg0, Footprint.mk.injEq, heq_eq_eq, true_and] at he
+    exact he.trans hv.1.symm
 
-    --TODO MAKE IT CLEARER 
-  simp [ImplModule] at hs
-  simp [hs, MultiplierImpl.meth_RDY_put, MultiplierImpl.def_state, MultiplierImpl.init_state] at hrdy
+  -- (I_A, I_B) ∈ R, with I_A = def_state
+  obtain ⟨t0, -, h0⟩ := hinit _ rfl
+
+  -- run for index 0·0 : one rule label (mulStepFast), prod = 0
+  have hfast : Relation.ReflTransGen ImplModule.getARule MultiplierImpl.def_state
+      { MultiplierImpl.def_state with step := MultiplierImpl.width } :=
+    .single ⟨.mulStepFast, by rfl⟩
+
+  -- choose the index i with i'.prod ≠ d
+  by_cases hd : d = 0
+  · -- d = 0: index 1·1 (getA, put 1 1, rules), prod = 1
+    obtain ⟨t1, h1⟩ := hrules hfast h0
+    let one : BitVec MultiplierImpl.width := 1
+    obtain ⟨_, t2, -, -, h2⟩ :=
+      hext _ ⟨.getA, Footprint.arg0 Unit_⟩ _ t1 ⟨Unit_, rfl, rfl, rfl⟩ h1
+    obtain ⟨_, t3, -, -, h3⟩ :=
+      hext _ ⟨.put, Footprint.arg2 one one Unit_⟩ _ t2 ⟨one, one, Unit_, rfl, rfl, rfl⟩ h2
+    obtain ⟨t, hrun, hdone, hinv⟩ := mulInv_reaches_done (mulInv_initial one.toNat one.toNat)
+    obtain ⟨s', hφ'⟩ := hrules hrun h3
+    have hrdy : MultiplierImpl.meth_RDY_getV t = BTrue Unit_ := by
+      simp [MultiplierImpl.meth_RDY_getV, hinv.choose_spec.1, hdone]
+    have hprod := hforced hφ' hrdy              -- t.prod = d
+    rw [mulInv_done hinv hdone, hd] at hprod    -- 1 * 1 = 0
+    exact absurd hprod (by decide)
+  · -- d ≠ 0: index 0·0, prod = 0
+    obtain ⟨s', hφ'⟩ := hrules hfast h0
+    exact hd (hforced hφ' rfl).symm              -- 0 = d

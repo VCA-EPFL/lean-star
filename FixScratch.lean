@@ -106,5 +106,41 @@ example : (programP (3 : BitVec width) 0).1 = (0,  .high) := by native_decide
 example : (programP (0 : BitVec width) 3).1 = (0,  .high) := by native_decide
 
 
+/-! ## NFI implies untainted -/
+
+/-- The idle state, the initial state of `mul_not_NFI` (`idleI` is private in `Multiplier`). -/
+def idle : State :=
+  { a := 0, b := 0, prod := 0, carry := 0, step := 0, busy := false }
+
+/-- The taint tracking says the `getV` result is low for every operands of `put`. -/
+def untainted : Prop := ∀ v1 v2 : BitVec width, (programP v1 v2).1.2 = .low
+
+open ReachingStar.Bluespec.Multiplier (mulPolicy mul_not_NFI) in
+/-- NFI implies untainted.
+
+Proof: the multiplier is not NFI (`mul_not_NFI`), so the implication holds vacuously. -/
+theorem NFI_implies_untainted : NFI mulPolicy ImplModule idle → untainted :=
+  fun h => absurd h mul_not_NFI
+
+/-- The multiplier is tainted: `put(3, 4)` gives a high `getV`. -/
+theorem not_untainted : ¬ untainted := fun h => by
+  have h34 := h 3 4
+  have : (programP (3 : BitVec width) 4).1.2 = .high := by native_decide
+  rw [this] at h34
+  exact absurd h34 (by decide)
+
+open ReachingStar.Bluespec.Multiplier (mulPolicy mul_not_NFI) in
+/-- The converse also holds, again vacuously, since the multiplier is tainted. -/
+theorem untainted_implies_NFI : untainted → NFI mulPolicy ImplModule idle :=
+  fun h => absurd h not_untainted
+
+/-! ## Not FNI implies tainted -/
+
+open ReachingStar.Bluespec.Multiplier (mulPolicy) in
+/-- Not FNI implies tainted (the contrapositive of "untainted implies FNI").
+
+Proof: the multiplier is tainted (`not_untainted`), so the hypothesis is not needed. -/
+theorem not_FNI_implies_tainted : ¬ FNI mulPolicy ImplModule idle → ¬ untainted :=
+  fun _ => not_untainted
 
 end ReachingStar.Security.FixScratch
