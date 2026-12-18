@@ -1,3 +1,7 @@
+:* LTS : definition,  Equivalence between LTS :  weak, strong, and milner, proof that strong, --> weak --> milner 
+* Non interferecne 
+* Multiplier : implement spec, impl, constant impl d and zeor impl, prove equivalence between them, 
+
 * Fully self-contained example on the multiplier in a separate file
     * Get the multiplier mechanization in Multiplier.lean (until line 275 excluding the SpecModule)
     * Modify the *get* method to return a constant value
@@ -9,4 +13,4 @@
   * Define FNI for this specific multiplier where the security  policy of the 1st arg of put is high 
   * Define a generalised Policy 
   * Taint tracking logic for the multiplier (basic taint conservative policy)
-  * Show concrete property : tainture of the module : if the product is tainted what does imply ? not tainted ---> FNI or equivalenty not  FNI ---> tainted
+  * Show concrete property : tainture of the module : if the produc is tainted what does imply ? not tainted ---> FNI or equivalenty not  FNI ---> tainted

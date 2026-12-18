@@ -37,9 +37,11 @@ structure State where
   busy   : Bool
 
 
+/-- The initial state of the specification: no result yet and no computation in progress
+(`busy = false`). It is the state `SpecModule.init` names. -/
 def init_state : ReachingStar.MultiplierSpec.State :=
-      { result := 0      
-      , busy := true }
+      { result := 0
+      , busy := false }
 
 def def_state : ReachingStar.MultiplierSpec.State :=
     init_state
@@ -144,8 +146,17 @@ def init_state (v1 v2 : BitVec width) : ReachingStar.MultiplierImpl.State :=
       , busy := true }
 
 
+/-- The busy state right after `put 0 0`. It is no longer the initial state of `ImplModule`: see
+`idle_state`. -/
 def def_state : ReachingStar.MultiplierImpl.State :=
   init_state (width := ReachingStar.MultiplierParams.width) 0 0
+
+/-- The idle state: every register is zero and no computation is in progress (`busy = false`).
+`ImplModule` starts here, as do `SpecModule` (`{ result := 0, busy := false }`),
+`Taint.idleI` and `ConstantModule`. -/
+def idle_state : ReachingStar.MultiplierImpl.State :=
+  { a := 0, b := 0, prod := 0, carry := 0, step := 0, busy := false }
+
 /-- The operand width of the implementation. -/
 def width    : Nat := ReachingStar.MultiplierParams.width
 
@@ -292,7 +303,8 @@ def SpecModule : Bluespec.Module Empty Method where
   rules := Empty.casesOn _
   init := fun s => s = { result := 0, busy := false }
 
-/-- The implementation of the multiplier: `put` starts an iteration that the rules run. -/
+/-- The implementation of the multiplier: `put` starts an iteration that the rules run. It starts
+idle (`busy = false`), like `SpecModule`. -/
 def ImplModule : Bluespec.Module Rule Method where
   State := ReachingStar.MultiplierImpl.State
   methods
@@ -305,7 +317,7 @@ def ImplModule : Bluespec.Module Rule Method where
   rules
     | .mulStep => ofRule ReachingStar.MultiplierImpl.rule_mulStep
     | .mulStepFast => ofRule ReachingStar.MultiplierImpl.rule_mulStepFast
-  init := fun s => s = ReachingStar.MultiplierImpl.def_state
+  init := fun s => s = ReachingStar.MultiplierImpl.idle_state
 
 noncomputable def multPolicy : TwoLevelPolicy Method :=
   ImplModule.twoLevelPolicy fun
@@ -1287,6 +1299,294 @@ def multiplier_refinement : StructuredRefinement where
   impl := ImplModule
   flushed := flush
   rules_strongly_normalising := rules_strongly_normalising
+
+/-! ## Initial states
+
+`StructuredRefinement` has no obligation about initial states: Star checks them separately, with
+`initial_refinement`, which asks every initial implementation state to be related by
+`φ_ind flushed impl.getARule` to some initial specification state. With both modules idle, the two
+initial states are directly flushed: no rule step is needed. -/
+
+/-- The initial states of `ImplModule` and `SpecModule` are related by `φ_ind flush`. This is the
+statement of Star's `initial_refinement` for `multiplier_refinement`.
+
+Proof: The idle implementation state is flushed with `{ result := 0, busy := false }`: it is not
+busy, so `flush.intro` has nothing to check. -/
+theorem multiplier_initial_refinement :
+    ∀ i, ImplModule.init i →
+      ∃ s, SpecModule.init s ∧ φ_ind flush ImplModule.getARule i s := by
+  intro i h
+  have hi : i = ReachingStar.MultiplierImpl.idle_state := h
+  subst hi
+  exact ⟨{ result := 0, busy := false }, rfl,
+    φ_ind.base _ _ (flush.intro (by intro hb; cases hb))⟩
+
+/- With the public `lean-star` API (`initial_refinement sr implInit specInit` and
+`trace_inclusion_of_initial_refinement` in `Star/Evaluation/Allocator/Basic.lean`), trace inclusion
+follows in one line. Uncomment it if your version of Star has the same signatures:
+
+theorem multiplier_trace_inclusion :
+    trace_inclusion multiplier_refinement ImplModule.init SpecModule.init :=
+  trace_inclusion_of_initial_refinement multiplier_refinement multiplier_initial_refinement
+-/
+
+/-! ## Equivalence from the idle initial state
+
+Both modules start idle (`busy = false`). The proof is a weak bisimulation built from two
+simulations, one per direction, in the style of `weakBisimu`. -/
+
+/-- The rules are deterministic: two rule steps from one state end in the same state.
+
+Arguments:
+* `h₁`, `h₂`: the two rule steps from `s`.
+
+Proof: The same rule is deterministic; `mulStep` and `mulStepFast` are never both enabled, because
+their guards need `a ≠ 0` and `a = 0`. -/
+private theorem getARule_deterministic {s s₁ s₂ : ImplModule.State}
+    (h₁ : ImplModule.getARule s s₁) (h₂ : ImplModule.getARule s s₂) : s₁ = s₂ := by
+  rcases ImplModule.get_rule_cases h₁ with hr₁ | hr₁ <;>
+    rcases ImplModule.get_rule_cases h₂ with hr₂ | hr₂
+  · -- mulStep, mulStep
+    dsimp [ImplModule, Module.getRule, ofRule,
+      ReachingStar.MultiplierImpl.rule_mulStep] at hr₁ hr₂
+    split at hr₁
+    · split at hr₂
+      · injection hr₁ with _ hs₁
+        injection hr₂ with _ hs₂
+        rw [← hs₁, ← hs₂]
+      · contradiction
+    · simp at hr₁
+  · -- mulStep, mulStepFast
+    dsimp [ImplModule, Module.getRule, ofRule,
+      ReachingStar.MultiplierImpl.rule_mulStep,
+      ReachingStar.MultiplierImpl.rule_mulStepFast] at hr₁ hr₂
+    split at hr₁
+    · rename_i hn
+      split at hr₂
+      · rename_i hf
+        exact (hn.2.1 hf.2.1).elim
+      · simp at hr₂
+    · simp at hr₁
+  · -- mulStepFast, mulStep
+    dsimp [ImplModule, Module.getRule, ofRule,
+      ReachingStar.MultiplierImpl.rule_mulStepFast,
+      ReachingStar.MultiplierImpl.rule_mulStep] at hr₁ hr₂
+    split at hr₁
+    · rename_i hf
+      split at hr₂
+      · rename_i hn
+        exact (hn.2.1 hf.2.1).elim
+      · simp at hr₂
+    · simp at hr₁
+  · -- mulStepFast, mulStepFast
+    dsimp [ImplModule, Module.getRule, ofRule,
+      ReachingStar.MultiplierImpl.rule_mulStepFast] at hr₁ hr₂
+    split at hr₁
+    · split at hr₂
+      · injection hr₁ with _ hs₁
+        injection hr₂ with _ hs₂
+        rw [← hs₁, ← hs₂]
+      · contradiction
+    · simp at hr₁
+
+/-- A rule only fires in a busy state.
+
+Arguments:
+* `hr`: the rule step.
+
+Proof: Both guards start with `busy`. -/
+private theorem rule_needs_busy {i i' : ImplModule.State}
+    (hr : ImplModule.getARule i i') : i.busy = true := by
+  rcases ImplModule.get_rule_cases hr with hr | hr
+  · dsimp [ImplModule, Module.getRule, ofRule,
+      ReachingStar.MultiplierImpl.rule_mulStep] at hr
+    split at hr
+    · rename_i hcond
+      exact hcond.1
+    · simp_all
+  · dsimp [ImplModule, Module.getRule, ofRule,
+      ReachingStar.MultiplierImpl.rule_mulStepFast] at hr
+    split at hr
+    · rename_i hcond
+      exact hcond.1
+    · simp_all
+
+/-- Every rule step preserves the loop invariant.
+
+Arguments:
+* `hi`: the invariant before the step.
+* `hr`: the rule step.
+
+Proof: The step needs `step < width`, so `mulInv_step` gives a rule step that keeps the invariant;
+by determinism it is this step. -/
+private theorem mulInv_rule_preserved {result : Nat} {s s' : ImplModule.State}
+    (hi : mulInv result s) (hr : ImplModule.getARule s s') : mulInv result s' := by
+  have hlt : s.step < ReachingStar.MultiplierImpl.width := by
+    have := rule_measure_decreases hr
+    omega
+  obtain ⟨s'', hr'', hi''⟩ := mulInv_step hi hlt
+  rw [getARule_deterministic hr hr'']
+  exact hi''
+
+/-- The forward relation, for `ImplModule` simulated by `SpecModule`: `busy` agrees, and while busy
+the implementation satisfies the loop invariant for the specification's result.
+
+Arguments:
+* `i`: the implementation state.
+* `s`: the specification state. -/
+private def implSpecRel (i : ImplModule.State) (s : SpecModule.State) : Prop :=
+  i.busy = s.busy ∧ (i.busy = true → mulInv s.result i)
+
+/-- The backward relation, for `SpecModule` simulated by `ImplModule`: `busy` agrees, and while busy
+the implementation has finished and holds the specification's result.
+
+Arguments:
+* `s`: the specification state.
+* `i`: the implementation state. -/
+private def specImplRel (s : SpecModule.State) (i : ImplModule.State) : Prop :=
+  i.busy = s.busy ∧
+    (i.busy = true → i.step = ReachingStar.MultiplierImpl.width ∧ i.prod = s.result)
+
+/-- `ImplModule` and `SpecModule` are equivalent, both starting idle.
+
+Proof:
+* Forward (`implSpecRel`): a rule step needs `busy` and keeps `mulInv` (`mulInv_rule_preserved`),
+  and the specification stays put. `put` starts the invariant (`mulInv_initial`). `getV` is ready
+  only at `step = width`, where `mulInv_done` gives `prod = result`.
+* Backward (`specImplRel`): the specification has no rules. After `put`, the implementation runs
+  its rules to the end (`mulInv_reaches_done`), so it is finished with `prod = result`. `getA` and
+  `getV` are then ready on both sides. -/
+theorem multiplier_equivalence : equivalence ImplModule SpecModule := by
+  constructor
+  -- ImplModule is simulated by SpecModule
+  · unfold simulation
+    refine ⟨implSpecRel, ?_, ?_, ?_⟩
+    -- initial states: both idle
+    · intro i h
+      refine ⟨{ result := 0, busy := false }, rfl, ?_⟩
+      have hi : i = ReachingStar.MultiplierImpl.idle_state := h
+      subst hi
+      exact ⟨rfl, fun h => by simp [ReachingStar.MultiplierImpl.idle_state] at h⟩
+    -- rule steps: the specification does not move
+    · rintro i i' s hr ⟨hbusy, hinv⟩
+      have hib : i.busy = true := rule_needs_busy hr
+      have hinv' : mulInv s.result i' := mulInv_rule_preserved (hinv hib) hr
+      have hb' : i'.busy = true := by
+        obtain ⟨_, hb', -⟩ := hinv'
+        exact hb'
+      exact ⟨s, Relation.ReflTransGen.refl, hb'.trans (hib.symm.trans hbusy), fun _ => hinv'⟩
+    -- method steps
+    · rintro i ⟨name, fp⟩ i' s hm ⟨hbusy, hinv⟩
+      cases name
+      · -- put
+        obtain ⟨v1, v2, v, hact, rfl, hrdy⟩ := hm
+        have hi' : i' = ReachingStar.MultiplierImpl.init_state v1 v2 :=
+          (congrArg (fun r => r.avAction_) hact).symm
+        have hnb : i.busy = false := by
+          cases h : i.busy
+          · rfl
+          · simp [ReachingStar.MultiplierImpl.meth_RDY_put, h] at hrdy
+        subst hi'
+        cases v
+        refine ⟨{ result := (v1.toNat * v2.toNat) % ReachingStar.MultiplierSpec.modulus,
+                  busy := true },
+                { result := (v1.toNat * v2.toNat) % ReachingStar.MultiplierSpec.modulus,
+                  busy := true },
+                ⟨v1, v2, Unit_, rfl, rfl, ?_⟩, Relation.ReflTransGen.refl,
+                rfl, fun _ => mulInv_initial v1.toNat v2.toNat⟩
+        simp [ReachingStar.MultiplierSpec.meth_RDY_put, ← hbusy, hnb]
+      · -- getA
+        obtain ⟨v, hact, rfl, hrdy⟩ := hm
+        have hi' : i' = { i with busy := false } :=
+          (congrArg (fun r => r.avAction_) hact).symm
+        have hib : i.busy = true := by
+          cases h : i.busy
+          · simp [ReachingStar.MultiplierImpl.meth_RDY_getA, h] at hrdy
+          · rfl
+        subst hi'
+        cases v
+        refine ⟨{ s with busy := false }, { s with busy := false },
+                ⟨Unit_, rfl, rfl, ?_⟩, Relation.ReflTransGen.refl,
+                rfl, fun h => by simp at h⟩
+        simp [ReachingStar.MultiplierSpec.meth_RDY_getA, ← hbusy, hib]
+      · -- getV
+        obtain ⟨v, hact, rfl, hrdy⟩ := hm
+        have hv : i.prod = v := congrArg (fun r => r.avValue_) hact
+        have hi' : i' = i := (congrArg (fun r => r.avAction_) hact).symm
+        rw [hi']
+        have hib : i.busy = true ∧ i.step = ReachingStar.MultiplierImpl.width := by
+          unfold ReachingStar.MultiplierImpl.meth_RDY_getV at hrdy
+          split at hrdy
+          · assumption
+          · simp at hrdy
+        have hprod : i.prod = s.result := mulInv_done (hinv hib.1) hib.2
+        refine ⟨s, s, ⟨v, ?_, rfl, ?_⟩, Relation.ReflTransGen.refl, hbusy, hinv⟩
+        · simp only [ReachingStar.MultiplierSpec.meth_getV, ← hv, hprod]
+        · simp [ReachingStar.MultiplierSpec.meth_RDY_getV, ← hbusy, hib.1]
+  -- SpecModule is simulated by ImplModule
+  · unfold simulation
+    refine ⟨specImplRel, ?_, ?_, ?_⟩
+    -- initial states: both idle
+    · intro s h
+      have hs : s = { result := 0, busy := false } := h
+      subst hs
+      exact ⟨ReachingStar.MultiplierImpl.idle_state, rfl, rfl,
+        fun h => by simp [ReachingStar.MultiplierImpl.idle_state] at h⟩
+    -- the specification has no rules
+    · intro s s' i hs _
+      rcases hs with ⟨r, _⟩
+      cases r
+    -- method steps
+    · rintro s ⟨name, fp⟩ s' i hm ⟨hbusy, hfin⟩
+      cases name
+      · -- put: the implementation runs its rules to the end after `put`
+        obtain ⟨v1, v2, v, hact, rfl, hrdy⟩ := hm
+        have hs' : s' = { result := (v1.toNat * v2.toNat) % ReachingStar.MultiplierSpec.modulus,
+                          busy := true } :=
+          (congrArg (fun r => r.avAction_) hact).symm
+        have hsb : s.busy = false := by
+          cases h : s.busy
+          · rfl
+          · simp [ReachingStar.MultiplierSpec.meth_RDY_put, h] at hrdy
+        subst hs'
+        cases v
+        obtain ⟨t, hrun, hdone, hinv⟩ := mulInv_reaches_done (mulInv_initial v1.toNat v2.toNat)
+        refine ⟨ReachingStar.MultiplierImpl.init_state v1 v2, t,
+                ⟨v1, v2, Unit_, rfl, rfl, ?_⟩, hrun,
+                ?_, fun _ => ⟨hdone, mulInv_done hinv hdone⟩⟩
+        · simp [ReachingStar.MultiplierImpl.meth_RDY_put, hbusy, hsb]
+        · obtain ⟨_, hb, -⟩ := hinv
+          exact hb
+      · -- getA
+        obtain ⟨v, hact, rfl, hrdy⟩ := hm
+        have hs' : s' = { s with busy := false } :=
+          (congrArg (fun r => r.avAction_) hact).symm
+        have hsb : s.busy = true := by
+          cases h : s.busy
+          · simp [ReachingStar.MultiplierSpec.meth_RDY_getA, h] at hrdy
+          · rfl
+        subst hs'
+        cases v
+        have hib : i.busy = true := hbusy.trans hsb
+        have hdone : i.step = ReachingStar.MultiplierImpl.width := (hfin hib).1
+        refine ⟨{ i with busy := false }, { i with busy := false },
+                ⟨Unit_, rfl, rfl, ?_⟩, Relation.ReflTransGen.refl,
+                rfl, fun h => by simp at h⟩
+        simp [ReachingStar.MultiplierImpl.meth_RDY_getA, hib, hdone]
+      · -- getV
+        obtain ⟨v, hact, rfl, hrdy⟩ := hm
+        have hv : s.result = v := congrArg (fun r => r.avValue_) hact
+        have hs' : s' = s := (congrArg (fun r => r.avAction_) hact).symm
+        rw [hs']
+        have hsb : s.busy = true := by
+          cases h : s.busy
+          · simp [ReachingStar.MultiplierSpec.meth_RDY_getV, h] at hrdy
+          · rfl
+        have hib : i.busy = true := hbusy.trans hsb
+        obtain ⟨hdone, hprod⟩ := hfin hib
+        refine ⟨i, i, ⟨v, ?_, rfl, ?_⟩, Relation.ReflTransGen.refl, hbusy, hfin⟩
+        · simp only [ReachingStar.MultiplierImpl.meth_getV, hprod, hv]
+        · simp [ReachingStar.MultiplierImpl.meth_RDY_getV, hib, hdone]
 
 ------------OKAY UNTIL HERE-------------------------
 

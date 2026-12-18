@@ -330,7 +330,8 @@ def meth_getV_with (c : Nat) (s : ReachingStar.MultiplierImpl.State) :
 
 -- hardcoded implementation with a returned hardcoded constant value of c
 -- It only differs from `ImplModule` in the value returned by `getV`: the initial state is the same
--- (`MultiplierImpl.def_state`, which is busy), so the two modules can only be told apart by `getV`.
+-- (`MultiplierImpl.idle_state`, which is not busy), so the two modules can only be told apart by
+-- `getV`.
 
 def ImplWith (c : Nat) :
     Bluespec.Module ReachingStar.Bluespec.Multiplier.Rule ReachingStar.Bluespec.Multiplier.Method where
@@ -345,7 +346,7 @@ def ImplWith (c : Nat) :
   rules
     | .mulStep => ofRule ReachingStar.MultiplierImpl.rule_mulStep
     | .mulStepFast => ofRule ReachingStar.MultiplierImpl.rule_mulStepFast
-  init := fun s => s = ReachingStar.MultiplierImpl.def_state
+  init := fun s => s = ReachingStar.MultiplierImpl.idle_state
 
 
 
@@ -355,8 +356,8 @@ open private mulInv mulInv_initial mulInv_done mulInv_reaches_done from Multipli
 /-- `ImplModule` is not equivalent to `ImplWith d`.
 Proof: Only the simulation `ImplModule → ImplWith d` is used. Its relation `φ` follows every run of
 `ImplModule`, and at every related state where `getV` is ready, `ImplWith d` must return the same
-value as `ImplModule`, so `prod = d`. Running `0 * 0` gives `d = 0` and running `1 * 1` gives
-`d = 1`. -/
+value as `ImplModule`, so `prod = d`. From the idle start, running `0 * 0` gives `d = 0` and
+running `2 * 1` gives `d = 2`. -/
 theorem reach_related {S T : Type}
     (stepA : S → S → Prop) (stepB : T → T → Prop) (φ : S → T → Prop)
     (hint : ∀ i i' s, stepA i i' → φ i s →
@@ -375,7 +376,9 @@ theorem implModule_not_equivalence_implWith (d : Nat) :
 
   -- tkae only one side of the equivalence
   rintro ⟨⟨φ, hinit, hint, hext⟩, -⟩
-  -- two related states keep being related,i.e. if a i-> i', R i s then R i's'  
+  -- two related states keep being related,i.e. if a i->* i', R i s then R i's' 
+  --
+  -- TODO s is not related to s' 
   have hrules : ∀ {i i' s}, Relation.ReflTransGen ImplModule.getARule i i' → φ i s →
       ∃ s', φ i' s' :=
     fun h hφ => reach_related _ _ φ hint h hφ
@@ -390,46 +393,28 @@ theorem implModule_not_equivalence_implWith (d : Nat) :
     simp only [Footprint.arg0, Footprint.mk.injEq, heq_eq_eq, true_and] at he
     exact he.trans hv.1.symm
  
-  -- (I_A, I_B) ∈ R or more precisely if we take _ (arbitrary) to be  the initial state then  t0 is the initial state h_init_related is the proof that they are related
-  obtain ⟨t0, -, h_init_related⟩ := hinit _ rfl
- 
-  -- LTS I-->*I' where I'.step = width when a=0 so it goes directly to then end 
-  have hfast : Relation.ReflTransGen ImplModule.getARule MultiplierImpl.def_state
-      { MultiplierImpl.def_state with step := MultiplierImpl.width } :=
-    .single ⟨.mulStepFast, by rfl⟩
+  -- the idle initial state of ImplModule is related to some initial state t0 of ImplWith d
+  obtain ⟨t0, -, h_init_related⟩ := hinit MultiplierImpl.idle_state rfl
 
-
-  -- by using  A with  a-->*a' where I'.step = width when a.a ==0   and two related starting states a and b there will be a related state b' (still related to a' through the relation ) by going throught the RTC of  fasmult
-  obtain ⟨b, hφa⟩ := hrules hfast h_init_related
-
-  -- at the begiining the multipleir product is equal to 0 
-  have prod_begin_equal_zero : ({ MultiplierImpl.def_state with step := MultiplierImpl.width }).prod = 0 := rfl
- 
-  -- for all possibles multiplier possible input pair there exist a exisitng pair  (totality)  which is exactyl the modular product of it 
+  -- for every input pair: from the idle state, `put x y` and run the rules to the end. This gives
+  -- a related state where getV is ready and prod is the product
   have results_existence : ∀ x y : BitVec MultiplierImpl.width, ∃ a' e', φ a' e' ∧
       MultiplierImpl.meth_RDY_getV a' = BTrue Unit_ ∧
       a'.prod = x.toNat * y.toNat % MultiplierImpl.modulus := by
     intro x y
-    obtain ⟨_, e2, -, -, h2⟩ :=
-      hext _ ⟨.getA, Footprint.arg0 Unit_⟩ _ b ⟨Unit_, rfl, rfl, rfl⟩ hφa
-    obtain ⟨_, e3, -, -, h3⟩ :=
-      hext _ ⟨.put, Footprint.arg2 x y Unit_⟩ _ e2 ⟨x, y, Unit_, rfl, rfl, rfl⟩ h2
+    -- `put` is ready in the idle state, since it is not busy
+    obtain ⟨_, e1, -, -, h1⟩ :=
+      hext MultiplierImpl.idle_state ⟨.put, Footprint.arg2 x y Unit_⟩ _ t0
+        ⟨x, y, Unit_, rfl, rfl, rfl⟩ h_init_related
     obtain ⟨t, hrun, hdone, hinv⟩ := mulInv_reaches_done (mulInv_initial x.toNat y.toNat)
-    obtain ⟨e', hφ'⟩ := hrules hrun h3
+    obtain ⟨e', hφ'⟩ := hrules hrun h1
     exact ⟨t, e', hφ',
       by simp [MultiplierImpl.meth_RDY_getV, hinv.choose_spec.1, hdone],
       mulInv_done hinv hdone⟩
- 
-  -- Cases on a'.prod == d
-  by_cases hprod : ({ MultiplierImpl.def_state with step := MultiplierImpl.width }).prod = d
-  · -- Case a.prod = d putting 2*1 will result in the prodcut being 2   threfore a' e'  will be related throught hphi' wiht getV ready ro fire 
 
-    obtain ⟨a', e', hφ', hrdy, ha'⟩ := results_existence 2 1
-    -- if we take the same "ready fire" and relation between a and e then a' and b' ar ealso related wiht getV ready to return 0   
-    have h := hforced hφ' hrdy
-    -- then a'.prod = 2 * 1 = b'prod = 0 
-    rw [ha', ← hprod, prod_begin_equal_zero] at h
-    -- which is false 0 ≠ 2 
-    exact absurd h (by decide)
-  · ---ievent desiagree (not the same footprint) 
-    exact absurd (hforced hφa rfl) hprod 
+  -- `0 * 0` forces `d = 0` and `2 * 1` forces `d = 2`: contradiction
+  obtain ⟨a₀, e₀, hφ₀, hrdy₀, hprod₀⟩ := results_existence 0 0
+  obtain ⟨a₂, e₂, hφ₂, hrdy₂, hprod₂⟩ := results_existence 2 1
+  have h := (hforced hφ₀ hrdy₀).trans (hforced hφ₂ hrdy₂).symm
+  rw [hprod₀, hprod₂] at h
+  exact absurd h (by decide)
